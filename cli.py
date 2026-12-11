@@ -9,7 +9,7 @@ from rich.panel import Panel
 
 from config import settings
 from database import init_db, get_session
-from models import Contact, ContactStatus
+from models import Contact, ContactOutcome, ContactStatus
 from importer import import_contacts_from_csv
 from llm import get_llm_client, LLMError
 from drafter import (
@@ -19,6 +19,13 @@ from drafter import (
     build_followup_prompt,
     parse_and_validate_followup,
     PROFILE_PATH
+)
+from experiments import (
+    VARIANTS_PATH,
+    load_variants,
+    get_variant_counts,
+    assign_variant_for_contact,
+    compute_variant_report,
 )
 from reviewer import review_loop, get_contacts_eligible_for_sending
 from sender import (
@@ -129,10 +136,17 @@ def generate_drafts(
         "--profile",
         "-p",
         help="Path to the applicant profile YAML file."
+    ),
+    variants_file: Path = typer.Option(
+        VARIANTS_PATH,
+        "--variants",
+        "-v",
+        help="Path to the A/B experiment variants YAML file."
     )
 ):
     """
     Generate personalized email drafts for contacts with status 'new'.
+    Assigns a seeded, balanced A/B variant per contact (stored permanently in DB).
     Validates output structure, word count (<130), and absence of links.
     Retries once on validation failure before marking as 'draft_failed'.
     """
@@ -140,6 +154,12 @@ def generate_drafts(
         profile = load_profile(profile_file)
     except Exception as e:
         console.print(f"[bold red]Failed to load profile:[/bold red] {e}")
+        raise typer.Exit(code=1)
+
+    try:
+        variants = load_variants(variants_file)
+    except Exception as e:
+        console.print(f"[bold red]Failed to load variants:[/bold red] {e}")
         raise typer.Exit(code=1)
 
     try:
@@ -160,12 +180,20 @@ def generate_drafts(
 
         console.print(f"[bold blue]Found {len(contacts)} contacts ready for drafting.[/bold blue]\n")
 
+        variant_counts = get_variant_counts(session, variants.keys())
         drafted_count = 0
         failed_count = 0
 
         for idx, contact in enumerate(contacts, start=1):
-            console.print(f"[cyan]({idx}/{len(contacts)}) Drafting for {contact.name} ({contact.email})...[/cyan]")
-            prompt = build_draft_prompt(contact, profile)
+            assigned_variant = assign_variant_for_contact(
+                contact, variants, session=session, counts=variant_counts
+            )
+            variant_cfg = variants.get(assigned_variant)
+            console.print(
+                f"[cyan]({idx}/{len(contacts)}) Drafting for {contact.name} ({contact.email}) "
+                f"[Variant {assigned_variant}]...[/cyan]"
+            )
+            prompt = build_draft_prompt(contact, profile, variant_config=variant_cfg)
 
             success = False
             last_err = ""
@@ -400,11 +428,120 @@ def mark_status(
 
         old_status = contact.status.value
         contact.status = target_status
+        if target_status == ContactStatus.REPLIED and contact.outcome == ContactOutcome.NO_REPLY:
+            contact.outcome = ContactOutcome.REPLIED
         session.commit()
 
         console.print(
             f"[bold green]✓ Updated status for {contact.name} ({contact.email}):[/bold green] "
             f"[yellow]{old_status}[/yellow] ➔ [bold cyan]{target_status.value}[/bold cyan]"
+        )
+
+
+@app.command("mark-outcome")
+def mark_outcome(
+    email: str = typer.Argument(..., help="Email of the contact to update."),
+    outcome: str = typer.Argument(
+        ...,
+        help="Outcome for the contact. Must be: no_reply, replied, interested, or interview."
+    )
+):
+    """
+    Record an experiment outcome for a contact: no_reply, replied, interested, or interview.
+    """
+    normalized_outcome = outcome.strip().lower()
+    valid_map = {
+        "no_reply": ContactOutcome.NO_REPLY,
+        "replied": ContactOutcome.REPLIED,
+        "interested": ContactOutcome.INTERESTED,
+        "interview": ContactOutcome.INTERVIEW,
+    }
+
+    if normalized_outcome not in valid_map:
+        console.print(
+            f"[bold red]Invalid outcome '{outcome}'.[/bold red] Must be one of: "
+            f"{', '.join(valid_map.keys())}"
+        )
+        raise typer.Exit(code=1)
+
+    target_outcome = valid_map[normalized_outcome]
+    normalized_email = email.strip().lower()
+
+    with get_session() as session:
+        contact = (
+            session.query(Contact)
+            .filter(Contact.email == normalized_email)
+            .first()
+        )
+        if not contact:
+            console.print(f"[bold red]No contact found with email:[/bold red] {normalized_email}")
+            raise typer.Exit(code=1)
+
+        old_outcome = contact.outcome.value
+        contact.outcome = target_outcome
+        if target_outcome in (
+            ContactOutcome.REPLIED,
+            ContactOutcome.INTERESTED,
+            ContactOutcome.INTERVIEW,
+        ) and contact.status == ContactStatus.SENT:
+            contact.status = ContactStatus.REPLIED
+        session.commit()
+
+        console.print(
+            f"[bold green]✓ Updated outcome for {contact.name} ({contact.email}):[/bold green] "
+            f"[yellow]{old_outcome}[/yellow] ➔ [bold cyan]{target_outcome.value}[/bold cyan]"
+        )
+
+
+@app.command("report")
+def report(
+    variants_file: Path = typer.Option(
+        VARIANTS_PATH,
+        "--variants",
+        "-v",
+        help="Path to the A/B experiment variants YAML file."
+    )
+):
+    """
+    Show A/B experiment performance per variant (raw counts and rates only).
+    Prints a warning if any variant has fewer than 30 sends.
+    """
+    variants = None
+    if variants_file.exists():
+        try:
+            variants = load_variants(variants_file)
+        except Exception as e:
+            console.print(f"[yellow]Warning: could not parse '{variants_file}': {e}[/yellow]")
+
+    with get_session() as session:
+        rows, sample_too_small = compute_variant_report(session, variants=variants)
+
+    table = Table(title="A/B Experiment Report (Raw Counts & Rates)")
+    table.add_column("Variant", style="bold cyan")
+    table.add_column("Style", style="white")
+    table.add_column("Sent", justify="right", style="bold")
+    table.add_column("Replies", justify="right", style="green")
+    table.add_column("Reply Rate", justify="right", style="yellow")
+    table.add_column("Interested", justify="right", style="magenta")
+    table.add_column("Interview", justify="right", style="bright_green")
+
+    for row in rows:
+        table.add_row(
+            row["variant"],
+            row["name"],
+            str(row["sent"]),
+            str(row["replies"]),
+            f"{row['reply_rate']:.1f}%",
+            str(row["interested"]),
+            str(row["interview"]),
+        )
+
+    console.print(table)
+
+    if sample_too_small:
+        console.print(
+            "\n[bold yellow]Warning: sample too small to conclude anything.[/bold yellow] "
+            "(At least one variant has fewer than 30 sends.)"
         )
 
 
@@ -631,6 +768,7 @@ def export_drafts(
             "role",
             "type",
             "research_area_or_team",
+            "variant",
             "status",
             "draft_subject",
             "draft_body"
@@ -648,6 +786,7 @@ def export_drafts(
                     "role": c.role or "",
                     "type": c.type.value if hasattr(c.type, "value") else str(c.type),
                     "research_area_or_team": c.research_area_or_team or "",
+                    "variant": c.variant or "",
                     "status": c.status.value if hasattr(c.status, "value") else str(c.status),
                     "draft_subject": c.draft_subject or "",
                     "draft_body": c.draft_body or ""

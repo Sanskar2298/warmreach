@@ -1,0 +1,29 @@
+variants:
+  A:
+    name: "Short & Question-First"
+    description: "Concise email that opens with a focused question about the recipient's team or research before a brief pitch."
+    prompt_instructions: |
+      Style: Short & Question-First (Variant A).
+      - Open IMMEDIATELY after the greeting with a specific, thoughtful question about the recipient's team, engineering challenges, or recent research.
+      - Follow with 1-2 short sentences connecting the applicant's relevant skills/projects to that area.
+      - Keep the entire body ultra-concise (ideally 60-90 words, strictly under 130 words).
+      - End with a light, low-friction sign-off asking if they are open to a quick reply.
+
+  B:
+    name: "Project-First"
+    description: "Leads with the applicant's strongest relevant project and concrete technical impact, then connects to the recipient."
+    prompt_instructions: |
+      Style: Project-First (Variant B).
+      - Open directly after the greeting by highlighting the applicant's most relevant project or technical build and what it demonstrates.
+      - Connect those concrete engineering or research skills to the recipient's specific team, product, or research area.
+      - Keep the tone grounded and technical (under 130 words).
+      - Close politely asking about summer/upcoming internship opportunities on their team.
+
+  C:
+    name: "Longer with Specific Ask"
+    description: "Provides fuller context on background and motivation, ending with a clear, specific ask."
+    prompt_instructions: |
+      Style: Longer with Specific Ask (Variant C).
+      - Write a structured 2-3 short paragraph note (around 100-125 words, strictly under 130 words).
+      - Briefly introduce the applicant's degree/background, connect a relevant project and skill set to the recipient's work, and explain why their specific team stands out.
+      - End with a clear, specific ask (e.g., "Would you be open to a 15-minute chat next week, or could I share my resume for your team's upcoming internship openings?").

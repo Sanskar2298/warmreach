@@ -25,21 +25,23 @@ A personal, approval-gated CLI tool that drafts personalized internship cold out
 ```text
 .
 ├── config.py             # App configuration & settings (pydantic-settings)
-├── database.py           # SQLite connection & database session management
-├── models.py             # SQLAlchemy models (Contact, Reply, StatusEnums)
+├── database.py           # SQLite connection, session management & schema migration
+├── models.py             # SQLAlchemy models (Contact, Reply, Status/Outcome Enums)
 ├── importer.py           # CSV contact import & validation logic
 ├── llm.py                # LLM client abstractions (GeminiClient, OllamaClient)
 ├── drafter.py            # Draft & follow-up prompt builders, parsers & length validators
+├── experiments.py        # A/B variant loader, balanced seeded assignment & report aggregator
 ├── reviewer.py           # Interactive terminal review loop & approval gatekeeper
 ├── sender.py             # Dispatcher (SMTP/OAuth), global block check, daily cap & pacing
 ├── reply_detector.py     # Gmail reply sync, bounce parser & LLM reply classification
 ├── cli.py                # Typer CLI application entry point
 ├── profile.yaml          # User profile configuration (name, degree, skills, projects, goal)
+├── variants.yaml         # A/B email prompt variants (A, B, C)
 ├── contacts.csv          # Sample CSV template with mock contacts
 ├── requirements.txt      # Python dependencies
 ├── .env.example          # Environment variables template
 ├── .gitignore            # Git exclusion rules
-├── tests/                # Unit & integration test suite (47 unit tests)
+├── tests/                # Unit & integration test suite (56 unit tests)
 │   ├── __init__.py
 │   ├── test_contacts.py  # Email validation and duplicate handling tests
 │   ├── test_llm.py       # Mocked tests for LLM client, retries, and pacing
@@ -47,7 +49,8 @@ A personal, approval-gated CLI tool that drafts personalized internship cold out
 │   ├── test_review.py    # Tests for interactive review actions and sending safety gate
 │   ├── test_sender.py    # Tests for daily cap enforcement, dry-run, and live send logic
 │   ├── test_followups.py # Tests for follow-up qualification, 60-word cap, and global status blocking
-│   └── test_replies.py   # Tests for reply sync, bounce detection, and LLM classification
+│   ├── test_replies.py   # Tests for reply sync, bounce detection, and LLM classification
+│   └── test_variants.py  # Tests for A/B variant assignment, outcome tracking, and reporting
 └── README.md             # Documentation and testing instructions
 ```
 
@@ -112,11 +115,12 @@ python cli.py import-contacts contacts.csv
 python cli.py test-llm "say hello"
 ```
 
-### 3. Generate Initial Drafts
+### 3. Generate Initial Drafts (with A/B Variants)
 Draft personalized emails for contacts with status `new` (<130 words, no links):
 ```bash
 python cli.py generate-drafts --limit 5
 ```
+Each contact is deterministically assigned a balanced variant from `variants.yaml` (`A`: Short & Question-First, `B`: Project-First, `C`: Longer with Specific Ask) and stored permanently on the contact record so it never changes later.
 
 ### 4. Review and Approve Drafts
 Interactively review, edit, approve, or reject drafts in the terminal:
@@ -169,11 +173,22 @@ python cli.py followups
 ```
 After drafting follow-ups, review and approve them via `python cli.py review` and send with `python cli.py send`!
 
+### 9. A/B Experiment Outcomes & Reporting
+Track contact outcomes (`no_reply`, `replied`, `interested`, `interview`) manually when someone advances to an interview:
+```bash
+python cli.py mark-outcome user@example.com interview
+```
+View raw per-variant counts and reply rates (no statistical significance claims):
+```bash
+python cli.py report
+```
+If any variant has fewer than 30 sends, `report` prints a warning that the sample is too small to conclude anything.
+
 ---
 
 ## Running Tests
 
-Run the complete test suite (47 unit, safety, and integration tests):
+Run the complete test suite (56 unit, safety, and integration tests):
 ```bash
 pytest -v
 ```

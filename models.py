@@ -40,6 +40,13 @@ class ReplyClassification(str, enum.Enum):
     AUTO_REPLY = "auto_reply"
 
 
+class ContactOutcome(str, enum.Enum):
+    NO_REPLY = "no_reply"
+    REPLIED = "replied"
+    INTERESTED = "interested"
+    INTERVIEW = "interview"
+
+
 class Contact(Base):
     __tablename__ = "contacts"
 
@@ -63,6 +70,12 @@ class Contact(Base):
     )
     draft_subject: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     draft_body: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    variant: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
+    outcome: Mapped[ContactOutcome] = mapped_column(
+        SAEnum(ContactOutcome, native_enum=False, values_callable=lambda obj: [e.value for e in obj]),
+        default=ContactOutcome.NO_REPLY,
+        nullable=False
+    )
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     followup_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)

@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Dict, Any, Optional, List, Tuple
 from sqlalchemy.orm import Session
 
-from models import Contact, ContactStatus, Reply, ReplyClassification
+from models import Contact, ContactOutcome, ContactStatus, Reply, ReplyClassification
 from llm import LLMClient, LLMError
 
 logger = logging.getLogger(__name__)
@@ -282,6 +282,11 @@ def sync_replies_for_contacts(
                     )
                     session.add(reply_entry)
                     contact.status = ContactStatus.REPLIED
+                    if classification == ReplyClassification.INTERESTED:
+                        if contact.outcome != ContactOutcome.INTERVIEW:
+                            contact.outcome = ContactOutcome.INTERESTED
+                    elif contact.outcome == ContactOutcome.NO_REPLY:
+                        contact.outcome = ContactOutcome.REPLIED
                     session.commit()
                     replied_count += 1
                     logger.info(

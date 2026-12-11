@@ -22,8 +22,12 @@ def load_profile(path: Path = PROFILE_PATH) -> Dict[str, Any]:
         data = yaml.safe_load(f) or {}
     return data
 
-def build_draft_prompt(contact: Any, profile: Dict[str, Any]) -> str:
-    """Build the prompt for cold email drafting."""
+def build_draft_prompt(
+    contact: Any,
+    profile: Dict[str, Any],
+    variant_config: Optional[Dict[str, Any]] = None
+) -> str:
+    """Build the prompt for cold email drafting, optionally guided by an A/B variant."""
     contact_name = getattr(contact, "name", "Contact")
     contact_org = getattr(contact, "organization", "Organization") or "Organization"
     contact_role = getattr(contact, "role", "") or ""
@@ -47,8 +51,16 @@ def build_draft_prompt(contact: Any, profile: Dict[str, Any]) -> str:
     
     goal = profile.get("internship_goal", "Seeking an internship position")
 
-    prompt = f"""{DRAFT_SYSTEM_INSTRUCTIONS}
+    variant_section = ""
+    if variant_config and variant_config.get("prompt_instructions"):
+        variant_name = variant_config.get("name", "Assigned Variant")
+        variant_section = (
+            f"\nVariant Strategy ({variant_name}):\n"
+            f"{variant_config['prompt_instructions'].strip()}\n"
+        )
 
+    prompt = f"""{DRAFT_SYSTEM_INSTRUCTIONS}
+{variant_section}
 Applicant Profile:
 - Name: {user_name}
 - Degree/Background: {degree}

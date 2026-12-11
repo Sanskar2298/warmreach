@@ -16,8 +16,11 @@ from models import Contact, ContactStatus
 
 logger = logging.getLogger(__name__)
 
-# Gmail send scope
-GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.send"]
+# Gmail scopes: send + read-only for reply and bounce detection
+GMAIL_SCOPES = [
+    "https://www.googleapis.com/auth/gmail.send",
+    "https://www.googleapis.com/auth/gmail.readonly"
+]
 
 
 class EmailSendError(Exception):

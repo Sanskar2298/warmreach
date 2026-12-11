@@ -7,10 +7,11 @@ A personal, approval-gated CLI tool that drafts personalized internship cold out
 ## Global Rules & Safety Architecture
 - **Dry-run by default**: No real emails will ever be sent unless dry-run mode is explicitly disabled (`DRY_RUN=false` in `.env`) **AND** the `--confirm` CLI flag is passed.
 - **Strict Approval Gate**: **ONLY** contacts with status `approved` can ever be sent.
-- **Global Inviolable Block**: Contacts marked `replied`, `bounced`, or `do_not_contact` are permanently and globally blocked from all sending pipelines.
+- **Global Inviolable Block**: Contacts marked `replied`, `bounced`, or `do_not_contact` are permanently and globally blocked from all outbound sending pipelines.
+- **Read-Only Reply Detection**: The `sync-replies` command is strictly read-only and never transmits emails.
 - **Single Follow-Up Rule**: Exactly at most **one** follow-up can ever be sent per contact, gated by status `sent` for 7+ days with no reply and `followup_sent_at is None`. Follow-ups must pass standard review and approval.
 - **Zero-Risk Credentials**: All passwords, API keys, and credential files are strictly ignored in `.gitignore`.
-- **Daily Rate Cap**: Hard limit of 30 sends per calendar day (counted dynamically from the database).
+- **Daily Rate Cap**: Hard limit of 30 sends per calendar day (counted dynamically from the database for initial + follow-up sends).
 - **Anti-Spam Throttling**: 60–180 second randomized delay between consecutive live sends.
 - **Fail-Safe Abort**: Immediately aborts batch transmission on any error to protect sender reputation.
 - **Validation Guardrails**:
@@ -25,26 +26,28 @@ A personal, approval-gated CLI tool that drafts personalized internship cold out
 .
 ├── config.py             # App configuration & settings (pydantic-settings)
 ├── database.py           # SQLite connection & database session management
-├── models.py             # SQLAlchemy models (Contact, StatusEnum, ContactTypeEnum)
+├── models.py             # SQLAlchemy models (Contact, Reply, StatusEnums)
 ├── importer.py           # CSV contact import & validation logic
 ├── llm.py                # LLM client abstractions (GeminiClient, OllamaClient)
 ├── drafter.py            # Draft & follow-up prompt builders, parsers & length validators
 ├── reviewer.py           # Interactive terminal review loop & approval gatekeeper
 ├── sender.py             # Dispatcher (SMTP/OAuth), global block check, daily cap & pacing
+├── reply_detector.py     # Gmail reply sync, bounce parser & LLM reply classification
 ├── cli.py                # Typer CLI application entry point
 ├── profile.yaml          # User profile configuration (name, degree, skills, projects, goal)
 ├── contacts.csv          # Sample CSV template with mock contacts
 ├── requirements.txt      # Python dependencies
 ├── .env.example          # Environment variables template
 ├── .gitignore            # Git exclusion rules
-├── tests/                # Unit & integration test suite
+├── tests/                # Unit & integration test suite (47 unit tests)
 │   ├── __init__.py
 │   ├── test_contacts.py  # Email validation and duplicate handling tests
 │   ├── test_llm.py       # Mocked tests for LLM client, retries, and pacing
 │   ├── test_drafts.py    # Tests for draft generation, validation, and retry logic
 │   ├── test_review.py    # Tests for interactive review actions and sending safety gate
 │   ├── test_sender.py    # Tests for daily cap enforcement, dry-run, and live send logic
-│   └── test_followups.py # Tests for follow-up qualification, 60-word cap, and global status blocking
+│   ├── test_followups.py # Tests for follow-up qualification, 60-word cap, and global status blocking
+│   └── test_replies.py   # Tests for reply sync, bounce detection, and LLM classification
 └── README.md             # Documentation and testing instructions
 ```
 
@@ -86,6 +89,13 @@ Configure your `.env`:
 - `GEMINI_API_KEY`: Your Gemini key.
 - `EMAIL_SEND_METHOD`: `smtp` (easiest via [Google App Password](https://myaccount.google.com/apppasswords)) or `oauth`.
 - `DRY_RUN`: Defaults to `true` for maximum safety.
+
+> [!IMPORTANT]
+> **Gmail OAuth Scopes & Token Regeneration**:
+> Gmail OAuth now uses two scopes:
+> - `https://www.googleapis.com/auth/gmail.send`
+> - `https://www.googleapis.com/auth/gmail.readonly`
+> If you previously generated a `token.json` with only the send scope, **you must delete `token.json`** so the application can prompt you to re-authenticate with the read-only scope for `sync-replies`.
 
 ---
 
@@ -130,27 +140,40 @@ Keybindings in review mode:
   python cli.py send --confirm
   ```
 
-### 6. Manage Contact Status
-Update status for contacts who responded, bounced, or should not be contacted again:
+### 6. Synchronize Replies and Bounces (Read-Only)
+Scan Gmail for incoming replies and delivery failure bounces from your sent contacts:
+```bash
+python cli.py sync-replies
+```
+- Completely read-only (never transmits anything).
+- Idempotent: checks message IDs so repeated syncs never duplicate database records.
+- Classifies each reply using your configured LLM into one of:
+  - `interested`
+  - `declined`
+  - `redirected`
+  - `auto_reply`
+- Automatically updates the contact status to `replied` or `bounced` (preventing any future cold outreach to them).
+
+### 7. Manage Contact Status Manually
+Update status for contacts who reached out on other channels or unsubscribed:
 ```bash
 python cli.py mark user@example.com replied
 python cli.py mark bad@example.com bounced
 python cli.py mark unsubscribe@example.com do_not_contact
 ```
-*(Any contact with status `replied`, `bounced`, or `do_not_contact` is globally blocked by the sender).*
 
-### 7. Automated Follow-Ups (7+ Days, Max 1 Follow-up)
+### 8. Automated Follow-Ups (7+ Days, Max 1 Follow-up)
 Find contacts sent 7+ days ago with no reply and no previous follow-up. Generates a polite, short follow-up (<60 words, no links) and moves them to `drafted`:
 ```bash
 python cli.py followups
 ```
-After drafting follow-ups, simply run `python cli.py review` to approve and `python cli.py send` to dispatch!
+After drafting follow-ups, review and approve them via `python cli.py review` and send with `python cli.py send`!
 
 ---
 
 ## Running Tests
 
-Run the complete test suite (41 unit, safety, and integration tests):
+Run the complete test suite (47 unit, safety, and integration tests):
 ```bash
 pytest -v
 ```

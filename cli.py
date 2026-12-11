@@ -26,6 +26,7 @@ from sender import (
     get_calendar_day_send_count,
     get_gmail_service
 )
+from reply_detector import sync_replies_for_contacts
 
 app = typer.Typer(
     name="intern-outreach",
@@ -546,6 +547,51 @@ def generate_followups(
         "\n[bold green]Tip:[/bold green] Run [cyan]python cli.py review[/cyan] to inspect and approve "
         "these follow-ups before sending!"
     )
+
+
+@app.command("sync-replies")
+def sync_replies():
+    """
+    Check Gmail for contacts with status 'sent' to detect incoming replies
+    and bounce (mailer-daemon/undeliverable) notifications.
+    - Idempotently records reply body and received_at in 'replies' table
+    - Classifies replies via LLM: interested, declined, redirected, auto_reply
+    - Updates contact status to 'replied' or 'bounced'
+    - Read-only: never sends any email
+    """
+    console.print("[bold blue]Starting reply and bounce synchronization from Gmail...[/bold blue]")
+
+    try:
+        gmail_service = get_gmail_service()
+    except Exception as e:
+        console.print(f"[bold red]Failed to initialize Gmail API service:[/bold red] {e}")
+        console.print(
+            "[yellow]Ensure credentials.json is present and includes 'gmail.readonly' scope. "
+            "If scope was recently updated, delete token.json and re-authenticate.[/yellow]"
+        )
+        raise typer.Exit(code=1)
+
+    try:
+        llm = get_llm_client()
+    except Exception as e:
+        console.print(f"[bold red]Failed to initialize LLM client:[/bold red] {e}")
+        raise typer.Exit(code=1)
+
+    with get_session() as session:
+        replied_count, bounced_count, already_synced = sync_replies_for_contacts(
+            session=session,
+            gmail_service=gmail_service,
+            llm=llm,
+            user_email=settings.SENDER_EMAIL
+        )
+
+    table = Table(title="Reply & Bounce Sync Summary")
+    table.add_column("Metric", style="cyan")
+    table.add_column("Count", style="bold")
+    table.add_row("New Replies Detected & Classified", f"[green]{replied_count}[/green]")
+    table.add_row("Bounced Messages Detected", f"[red]{bounced_count}[/red]")
+    table.add_row("Already Synced (Idempotent skips)", f"[dim]{already_synced}[/dim]")
+    console.print("\n", table)
 
 
 @app.command("export-drafts")

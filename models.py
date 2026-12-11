@@ -1,14 +1,16 @@
 import enum
 from datetime import datetime
-from typing import Optional
+from typing import Optional, List
 from sqlalchemy import (
     String,
     Text,
     DateTime,
+    Integer,
+    ForeignKey,
     Enum as SAEnum,
     func
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -29,6 +31,13 @@ class ContactStatus(str, enum.Enum):
     REPLIED = "replied"
     BOUNCED = "bounced"
     DO_NOT_CONTACT = "do_not_contact"
+
+
+class ReplyClassification(str, enum.Enum):
+    INTERESTED = "interested"
+    DECLINED = "declined"
+    REDIRECTED = "redirected"
+    AUTO_REPLY = "auto_reply"
 
 
 class Contact(Base):
@@ -64,5 +73,30 @@ class Contact(Base):
         nullable=False
     )
 
+    replies: Mapped[List["Reply"]] = relationship("Reply", back_populates="contact", cascade="all, delete-orphan")
+
     def __repr__(self) -> str:
         return f"<Contact(id={self.id}, name='{self.name}', email='{self.email}', status='{self.status.value}')>"
+
+
+class Reply(Base):
+    __tablename__ = "replies"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    contact_id: Mapped[int] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), nullable=False, index=True)
+    message_id: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    thread_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, index=True)
+    sender: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    classification: Mapped[Optional[ReplyClassification]] = mapped_column(
+        SAEnum(ReplyClassification, native_enum=False, values_callable=lambda obj: [e.value for e in obj]),
+        nullable=True
+    )
+    received_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+
+    contact: Mapped["Contact"] = relationship("Contact", back_populates="replies")
+
+    def __repr__(self) -> str:
+        return f"<Reply(id={self.id}, contact_id={self.contact_id}, classification='{self.classification}')>"
